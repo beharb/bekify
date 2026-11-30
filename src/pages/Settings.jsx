@@ -14,7 +14,11 @@ export default function Settings() {
   const [testing, setTesting] = useState(false);
   const [storage, setStorage] = useState(null);
   const [persisted, setPersisted] = useState(null);
-  const [sync, setSync] = useState(getSyncConfig);
+  // Pre-fill this app's own music repo so the only thing to paste on a new device is the token.
+  const [sync, setSync] = useState(() => {
+    const c = getSyncConfig();
+    return c.repo || c.lastSync ? c : { ...c, repo: 'beharb/bekify-music' };
+  });
   const [, rerender] = useState(0);
 
   const saveSync = (e) => {
@@ -29,6 +33,7 @@ export default function Settings() {
     });
     setSync(next);
     rerender((n) => n + 1);
+    if (!repo && sync.token.trim()) return toast.error('Enter the repository too, e.g. beharb/bekify-music');
     if (!repo) return toast.info('GitHub sync turned off. Songs already downloaded stay on this device.');
     lib.syncNow();
   };
