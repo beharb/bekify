@@ -7,6 +7,7 @@ import { navigate } from '../lib/router.js';
 import TrackList from '../components/TrackList.jsx';
 import ImportPanel from '../components/ImportPanel.jsx';
 import CleanupModal from '../components/CleanupModal.jsx';
+import SyncStatus from '../components/SyncStatus.jsx';
 import { EmptyState, Spinner } from '../components/States.jsx';
 import { EditIcon, LibraryIcon, MusicIcon, PlayIcon, ShuffleIcon } from '../components/Icons.jsx';
 
@@ -52,6 +53,7 @@ export default function Library({ route }) {
         <p className="muted small">
           {lib.tracks.length} songs · {formatBytes(offlineBytes)} stored on this device
         </p>
+        <SyncStatus />
       </header>
 
       <ImportPanel />

@@ -44,3 +44,13 @@ export function colorFor(seed = '') {
   for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return `hsl(${h} 45% 30%)`;
 }
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago". */
+export function timeAgo(ts) {
+  const s = Math.max(0, (Date.now() - ts) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  return `${d} day${d > 1 ? 's' : ''} ago`;
+}

@@ -6,6 +6,7 @@ import { useToast } from './ToastContext.jsx';
 import { readTags } from '../lib/id3.js';
 import { albumTracks, CoverBusyError, findCover, onAlbum } from '../lib/cover.js';
 import { cleanArtistName, cleanSongTitle, fold } from '../lib/titles.js';
+import { downloadSong, getSyncConfig, listRemoteSongs, setSyncConfig, syncTrackId } from '../lib/githubSync.js';
 
 const LibraryContext = createContext(null);
 export const useLibrary = () => useContext(LibraryContext);
@@ -304,14 +305,16 @@ export function LibraryProvider({ children }) {
         await db.delete('audio', id);
         await db.delete('lyrics', id);
         // A local song without its audio is unplayable, so drop it from playlists too.
-        const changed = playlists.filter((p) => p.tracks.some((t) => t.id === id));
+        // Read playlists fresh so back-to-back removals (sync) don't undo each other.
+        const all = await db.getAll('playlists');
+        const changed = all.filter((p) => p.tracks.some((t) => t.id === id));
         const updated = changed.map((p) => ({ ...p, tracks: p.tracks.filter((t) => t.id !== id), updatedAt: Date.now() }));
         await Promise.all(updated.map((p) => db.put('playlists', p)));
         setPlaylists((ps) => ps.map((p) => updated.find((u) => u.id === p.id) || p));
       }
       setTracks((t) => t.filter((x) => x.id !== id));
     },
-    [playlists],
+    [],
   );
 
   const toggleSave = useCallback(
@@ -335,7 +338,7 @@ export function LibraryProvider({ children }) {
     // Embedded tags (ID3) are far more reliable than file names, so they win.
     const [duration, tags] = await Promise.all([probeDuration(blob), readTags(blob)]);
     const track = {
-      id: `local:${uid()}`,
+      id: meta.id || `local:${uid()}`,
       source: 'local',
       artist: cleanArtistName(tags.artist || meta.artist || '') || 'Unknown artist',
       title: tags.title ? cleanSongTitle(tags.title, { artist: tags.artist, album: tags.album }) : meta.title,
@@ -346,7 +349,8 @@ export function LibraryProvider({ children }) {
       size: blob.size,
       mimeType: blob.type,
       origin: meta.origin,
-      addedAt: Date.now(),
+      ...(meta.sync ? { sync: meta.sync } : {}),
+      addedAt: meta.addedAt || Date.now(),
     };
     // Write the blob first so a track never exists without its audio.
     await db.put('audio', { id: track.id, blob });
@@ -382,6 +386,103 @@ export function LibraryProvider({ children }) {
     },
     [storeAudio, toast],
   );
+
+  /* ---------- GitHub sync ---------- */
+
+  const [syncState, setSyncState] = useState({ status: 'idle' });
+  const syncing = useRef(false);
+
+  /**
+   * Downloads songs that are new or changed in the configured GitHub folder and
+   * drops synced songs that were deleted there. Already-downloaded files are
+   * never fetched again, and an interrupted sync resumes where it stopped.
+   */
+  const syncNow = useCallback(
+    async ({ quiet = false } = {}) => {
+      const cfg = getSyncConfig();
+      if (!cfg.repo || syncing.current) return;
+      if (!navigator.onLine) {
+        setSyncState({ status: 'offline' });
+        return;
+      }
+      syncing.current = true;
+      setSyncState({ status: 'checking' });
+      let added = 0;
+      let updated = 0;
+      let removed = 0;
+      try {
+        const remote = await listRemoteSongs(cfg);
+        const local = new Map(tracksRef.current.filter((t) => t.sync).map((t) => [t.sync.path, t]));
+        const todo = remote.filter((f) => local.get(f.path)?.sync.sha !== f.sha);
+        // An empty listing is far more likely a wrong folder name than "delete everything".
+        const paths = new Set(remote.map((f) => f.path));
+        const gone = remote.length ? [...local.values()].filter((t) => !paths.has(t.sync.path)) : [];
+
+        if (todo.length) navigator.storage?.persist?.().catch(() => {});
+        for (let i = 0; i < todo.length; i++) {
+          const file = todo[i];
+          const name = file.path.split('/').pop();
+          setSyncState({ status: 'downloading', done: i, total: todo.length, current: name });
+          const blob = await downloadSong(cfg, file);
+          const prev = local.get(file.path);
+          let track;
+          try {
+            track = await storeAudio(blob, {
+              ...metaFromName(name),
+              id: prev?.id || syncTrackId(file.path),
+              addedAt: prev?.addedAt,
+              origin: `github:${cfg.repo}`,
+              sync: { path: file.path, sha: file.sha },
+            });
+          } catch (err) {
+            throw isQuotaError(err) ? new Error('Storage on this device is full — sync stopped.') : err;
+          }
+          if (prev) {
+            if (!track.artwork && prev.artwork) {
+              track = { ...track, artwork: prev.artwork, coverChecked: true, coverCheckedAt: prev.coverCheckedAt };
+              await db.put('tracks', track);
+            }
+            await db.delete('lyrics', track.id).catch(() => {});
+            await applyFixes(new Map([[track.id, track]]));
+            updated++;
+          } else {
+            setTracks((t) => [track, ...t.filter((x) => x.id !== track.id)]);
+            added++;
+          }
+        }
+        for (const t of gone) {
+          await removeTrack(t.id);
+          removed++;
+        }
+        setSyncConfig({ lastSync: Date.now() });
+        setSyncState({ status: 'done', total: remote.length, added, updated, removed, at: Date.now() });
+        const parts = [
+          added && `${added} new song${added > 1 ? 's' : ''} downloaded`,
+          updated && `${updated} updated`,
+          removed && `${removed} removed`,
+        ].filter(Boolean);
+        if (parts.length) toast.success(`Synced: ${parts.join(', ')}`);
+        else if (!quiet) toast.info(`Up to date — ${remote.length} song${remote.length === 1 ? '' : 's'} on this device`);
+      } catch (err) {
+        const offline = !navigator.onLine || err instanceof TypeError;
+        setSyncState({ status: offline ? 'offline' : 'error', error: err.message, added, updated });
+        if (added || updated) toast.info(`Sync paused after ${added + updated} song(s). It continues next time.`);
+        if (!offline) toast.error(`Sync failed: ${err.message}`);
+      } finally {
+        syncing.current = false;
+      }
+    },
+    [storeAudio, applyFixes, removeTrack, toast],
+  );
+
+  // Sync when the app opens and whenever the connection comes back.
+  useEffect(() => {
+    if (loading) return undefined;
+    syncNow({ quiet: true });
+    const onOnline = () => syncNow({ quiet: true });
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [loading, syncNow]);
 
   /**
    * Downloads a legally distributable audio file (e.g. Creative Commons /
@@ -520,6 +621,8 @@ export function LibraryProvider({ children }) {
     updateTracks,
     importFiles,
     importFromUrl,
+    syncNow,
+    syncState,
     getAudioBlob,
     createPlaylist,
     updatePlaylist,

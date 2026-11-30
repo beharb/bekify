@@ -4,6 +4,8 @@ import { useToast } from '../context/ToastContext.jsx';
 import { getApiKey, setApiKey } from '../lib/settings.js';
 import { searchSongs } from '../lib/youtube.js';
 import { formatBytes } from '../lib/format.js';
+import { getSyncConfig, parseRepo, setSyncConfig } from '../lib/githubSync.js';
+import SyncStatus from '../components/SyncStatus.jsx';
 
 export default function Settings() {
   const toast = useToast();
@@ -12,6 +14,24 @@ export default function Settings() {
   const [testing, setTesting] = useState(false);
   const [storage, setStorage] = useState(null);
   const [persisted, setPersisted] = useState(null);
+  const [sync, setSync] = useState(getSyncConfig);
+  const [, rerender] = useState(0);
+
+  const saveSync = (e) => {
+    e.preventDefault();
+    const repo = parseRepo(sync.repo);
+    if (sync.repo.trim() && !repo) return toast.error('Enter the repo as owner/name, e.g. beharb/bekify-music');
+    const next = setSyncConfig({
+      repo,
+      branch: sync.branch.trim() || 'main',
+      folder: sync.folder.trim().replace(/^\/+|\/+$/g, ''),
+      token: sync.token.trim(),
+    });
+    setSync(next);
+    rerender((n) => n + 1);
+    if (!repo) return toast.info('GitHub sync turned off. Songs already downloaded stay on this device.');
+    lib.syncNow();
+  };
 
   const refreshStorage = () => {
     navigator.storage?.estimate?.().then(setStorage).catch(() => {});
@@ -78,6 +98,48 @@ export default function Settings() {
       </section>
 
       <section className="panel">
+        <h2>Sync songs from GitHub</h2>
+        <p className="muted small">
+          Put your MP3s in a GitHub repository. Every time Bekify opens with internet, it downloads songs that are new
+          or changed there and keeps them on this device for offline play. Songs already downloaded are never
+          downloaded again, and songs you delete from the repo are removed here too.
+        </p>
+        <form className="form form--stack" onSubmit={saveSync}>
+          <label>
+            Repository
+            <input className="input" placeholder="owner/name" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              value={sync.repo} onChange={(e) => setSync({ ...sync, repo: e.target.value })} />
+          </label>
+          <div className="row-2">
+            <label>
+              Branch
+              <input className="input" placeholder="main" autoCapitalize="off" spellCheck={false}
+                value={sync.branch} onChange={(e) => setSync({ ...sync, branch: e.target.value })} />
+            </label>
+            <label>
+              Folder (optional)
+              <input className="input" placeholder="whole repo" autoCapitalize="off" spellCheck={false}
+                value={sync.folder} onChange={(e) => setSync({ ...sync, folder: e.target.value })} />
+            </label>
+          </div>
+          <label>
+            Access token (for a private repo)
+            <input className="input" type="password" autoComplete="off" placeholder="github_pat_…"
+              value={sync.token} onChange={(e) => setSync({ ...sync, token: e.target.value })} />
+          </label>
+          <p className="muted small">
+            Create a{' '}
+            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token</a>{' '}
+            with access to only this one repository and <em>Contents: Read-only</em>. It is stored only in this browser.
+          </p>
+          <div className="row-gap">
+            <button className="btn btn--primary">Save &amp; sync</button>
+          </div>
+        </form>
+        <SyncStatus showSetup={false} />
+      </section>
+
+      <section className="panel">
         <h2>Storage</h2>
         {storage ? (
           <>
@@ -108,7 +170,7 @@ export default function Settings() {
         <ul className="small muted list">
           <li>YouTube songs stream through the official embedded YouTube player and are never downloaded or converted.</li>
           <li>Offline songs are files you import yourself or legally downloadable audio (Creative Commons / public domain).</li>
-          <li>All data lives in this browser (IndexedDB + localStorage). Nothing is sent to any server except YouTube API requests.</li>
+          <li>All data lives in this browser (IndexedDB + localStorage). Nothing is sent to any server except YouTube, GitHub (if sync is on), LRCLIB and iTunes lookups.</li>
           <li>Keyboard: Space play/pause · Shift+← previous · Shift+→ next.</li>
         </ul>
       </section>
