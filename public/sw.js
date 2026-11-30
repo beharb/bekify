@@ -5,7 +5,7 @@
  * - Cross-origin requests (YouTube API, thumbnails, player) are not touched.
  * Offline audio is in IndexedDB, so it doesn't need to be cached here.
  */
-const CACHE = 'bekify-v1';
+const CACHE = 'bekify-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -27,7 +27,8 @@ self.addEventListener('fetch', (e) => {
 
   if (request.mode === 'navigate') {
     e.respondWith(
-      fetch(request)
+      // GitHub Pages sends max-age=600; revalidate so a new deploy shows up on the next launch.
+      fetch(request, { cache: 'no-cache' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('./index.html', copy));

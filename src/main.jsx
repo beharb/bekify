@@ -21,6 +21,6 @@ createRoot(document.getElementById('root')).render(
 // Service worker caches the app shell so the app (and downloaded songs) work offline.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW registration failed', err));
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch((err) => console.warn('SW registration failed', err));
   });
 }
