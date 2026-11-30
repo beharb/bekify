@@ -45,10 +45,14 @@ function headers(token, accept = 'application/vnd.github+json') {
   return h;
 }
 
-async function apiError(res, what) {
+async function apiError(res, what, token) {
   if (res.status === 401) return new Error('GitHub rejected the token. Check it in Settings.');
   if (res.status === 404)
-    return new Error(`${what} not found. Check the repo and branch names — a private repo also needs a token.`);
+    return new Error(
+      token
+        ? `${what} not found, or your token can't see it. On GitHub, edit the token: Repository access → Only select repositories → pick this repo, and Contents → Read-only.`
+        : `${what} not found. Check the repo and branch names — a private repo also needs a token.`,
+    );
   if (res.status === 403 || res.status === 429) {
     const reset = Number(res.headers.get('x-ratelimit-reset')) * 1000;
     const when = reset ? ` Try again after ${new Date(reset).toLocaleTimeString()}.` : '';
@@ -61,7 +65,7 @@ async function apiError(res, what) {
 export async function listRemoteSongs({ repo, branch, folder, token }) {
   const url = `https://api.github.com/repos/${repo}/git/trees/${encodeURIComponent(branch || 'main')}?recursive=1`;
   const res = await fetch(url, { headers: headers(token), cache: 'no-store' });
-  if (!res.ok) throw await apiError(res, 'Repository or branch');
+  if (!res.ok) throw await apiError(res, 'Repository or branch', token);
   const data = await res.json();
   if (data.truncated) throw new Error('This repository is too large for GitHub to list in one go.');
   const prefix = (folder || '').replace(/^\/+|\/+$/g, '');
@@ -82,7 +86,7 @@ export async function downloadSong({ repo, branch, token }, file) {
           .map(encodeURIComponent)
           .join('/')}`,
       );
-  if (!res.ok) throw await apiError(res, file.path);
+  if (!res.ok) throw await apiError(res, file.path, token);
   const blob = await res.blob();
   if (/git-lfs\.github\.com\/spec/.test(blob.size < 1024 ? await blob.text() : ''))
     throw new Error(`${file.path} is stored with Git LFS, which isn't supported. Upload it normally.`);
