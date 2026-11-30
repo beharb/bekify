@@ -65,7 +65,7 @@ export default function Sidebar({ route }) {
 export function MobileNav({ route }) {
   return (
     <nav className="mobile-nav">
-      {NAV.map(({ to, label, short, icon: Icon, match }) => (
+      {[...NAV, { to: '/settings', label: 'Settings', icon: SettingsIcon, match: (p) => p === '/settings' }].map(({ to, label, short, icon: Icon, match }) => (
         <a key={to} href={`#${to}`} className={match(route.path) ? 'is-active' : ''}>
           <Icon size={22} />
           <span>{short || label}</span>

@@ -437,7 +437,7 @@ code { background: var(--surface-3); padding: 1px 5px; border-radius: 4px; font-
     grid-area: nav; display: flex; justify-content: space-around; align-items: center;
     background: linear-gradient(transparent, #000 30%); padding-bottom: env(safe-area-inset-bottom);
   }
-  .mobile-nav a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--text-2); padding: 6px 12px; }
+  .mobile-nav a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--text-2); padding: 6px 6px; flex: 1; min-width: 0; }
   .mobile-nav a.is-active { color: var(--text); }
   .mobile-nav a:hover { text-decoration: none; }
 
